@@ -6,6 +6,29 @@ EDA regressions compete for floating tool licenses as well as compute. Silicon Q
 
 The demo runs Icarus Verilog against a 4-bit ALU and checks all **1,024 input and opcode combinations**. A two-token regression makes a one-token simulation wait while a separate license pool continues dispatching. The two pools model license entitlements, and all three demo Jobs run the same ALU testbench.
 
+## Tapeout gate
+
+**Catch a bad RTL candidate even when the regression dashboard looks green.** Silicon Queue controls when jobs run. The Go `tapeout-gate` command controls whether their evidence is sufficient to advance a candidate. A candidate manifest binds the RTL and testbench digests to a verification run ID. The policy defines required shards, their trusted signing keys, and minimum verified vector counts.
+
+Each signed shard report binds its verdict and vector count to the exact candidate manifest, policy, and verification-log digest. The gate emits a JSON decision and exits with code 3 when evidence is missing, duplicated, stale, forged, insufficient, or failing. A malformed input exits with code 1. A valid complete evidence set exits with code 0.
+
+### Reproduce a carry-bit escape
+
+With Go 1.25+, Icarus Verilog, and OpenSSL installed, run:
+
+```bash
+bash demo/tapeout.sh
+```
+
+| Scenario | Release decision |
+| --- | --- |
+| Four signed shards covering 1,024 ALU vectors for the correct RTL | Eligible |
+| Passing results from the baseline attached to faulty RTL | Blocked because the candidate digest differs |
+| Arithmetic shard omitted from the result set | Blocked because required evidence is missing |
+| Fresh results for an injected carry-bit bug | Blocked after simulation observes `1 + 15 = 0` instead of `16` |
+
+The demo uses two ephemeral signer identities and runs locally. The Kubernetes scheduler demo remains usable independently. A production integration would run shards through isolated verification workers, have the workers verify artifact digests before signing, and store reports and logs under immutable artifact IDs. CI would consume the gate's exit code at the promotion boundary. Keep signing keys and the policy in a trusted control plane. Signatures establish who attested to the result and which inputs they claimed to verify. Test quality, independence, toolchain provenance, and actual log retention are separate requirements for signoff.
+
 ## Run the demo
 
 Prerequisites are Docker, [kind](https://kind.sigs.k8s.io/), and [kubectl](https://kubernetes.io/docs/tasks/tools/).

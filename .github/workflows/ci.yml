@@ -31,3 +31,13 @@ jobs:
         with:
           cluster_name: silicon-queue
       - run: bash demo/smoke.sh
+  tapeout-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: bash demo/tapeout.sh
