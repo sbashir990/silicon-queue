@@ -39,5 +39,5 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: sudo apt-get update && sudo apt-get install -y iverilog
-      - run: bash demo/tapeout.sh
+      - run: sudo apt-get update && sudo apt-get install -y iverilog yosys
+      - run: bash demo/interview.sh

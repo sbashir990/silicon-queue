@@ -6,6 +6,24 @@ EDA regressions compete for floating tool licenses as well as compute. Silicon Q
 
 The demo runs Icarus Verilog against a 4-bit ALU and checks all **1,024 input and opcode combinations**. A two-token regression makes a one-token simulation wait while a separate license pool continues dispatching. The two pools model license entitlements, and all three demo Jobs run the same ALU testbench.
 
+## Interview demo
+
+Run one command with Go 1.25+, Bash, OpenSSL, Python 3, Icarus Verilog, and Yosys installed.
+
+```bash
+bash demo/interview.sh
+```
+
+| Demo | What to show | Local result |
+| --- | --- | --- |
+| RTL optimization | Yosys SAT equivalence of the original and compact ALU | Same outputs on all 1,024 binary input combinations |
+| Synthesis comparison | Generic cell count using the same flow on both implementations | 74 to 60 cells with Yosys 0.23 |
+| Defect containment | Replay signed passing results, omit a shard, and run a real carry regression | Three distinct reasons to block |
+| Verification cost | Compare a full run with a staged run that halts after the first failing shard | Four to one shards for the injected defect |
+| Healthy control | Run the staged policy on correct RTL | All four required shards still execute and the gate passes |
+
+The compact implementation uses an opcode mux tree in place of the baseline's case decoding. Generic cell count is a design-size proxy. Physical area, timing, and power require a technology-mapped flow. The 75% work reduction is the count of skipped shards for this fault. Dollar savings depend on actual runner prices, license billing, and shard runtimes. In a production queue, gate expensive fan-out on a fast sentinel suite where failure is decisive, while parallelizing the remaining checks after the sentinel passes.
+
 ## Tapeout gate
 
 **Catch a bad RTL candidate even when the regression dashboard looks green.** Silicon Queue controls when jobs run. The Go `tapeout-gate` command controls whether their evidence is sufficient to advance a candidate. A candidate manifest binds the RTL and testbench digests to a verification run ID. The policy defines required shards, their trusted signing keys, and minimum verified vector counts.

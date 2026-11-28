@@ -42,7 +42,7 @@ JSON
 }
 
 verify() {
-  local name=$1 rtl=$2 check signer status vectors log
+  local name=$1 rtl=$2 stop_on_failure=${3:-false} check signer status vectors log
   local -a checks=(add xor and compare)
   local -a signers=(arithmetic logic logic arithmetic)
   iverilog -g2012 -s alu_tb -o "$work/$name.vvp" "$rtl" demo/alu_tb.v
@@ -60,6 +60,9 @@ verify() {
     "$gate" sign -key "$work/$signer.key" -signer "$signer" -check "$check" \
       -candidate "$work/$name.json" -policy "$policy" -log "$log" \
       -passed="$status" -vectors "$vectors" > "$work/$name-$check.json"
+    if [[ "$stop_on_failure" == true && "$status" == false ]]; then
+      break
+    fi
   done
 }
 
@@ -96,3 +99,24 @@ verify mutant "$work/mutant.v"
 cat "$work/mutant-add.log"
 assert_blocked 'add: verification failed' -candidate "$work/mutant.json" \
   -policy "$policy" "$work"/mutant-*.json
+
+echo "=== Fail-fast policy saves verification work on the rejected candidate ==="
+manifest staged "$work/mutant.v"
+verify staged "$work/mutant.v" true
+full=("$work"/mutant-*.json)
+staged=("$work"/staged-*.json)
+assert_blocked 'add: verification failed' -candidate "$work/staged.json" \
+  -policy "$policy" "${staged[@]}"
+if (( ${#full[@]} != 4 || ${#staged[@]} != 1 )); then
+  echo "Unexpected work count" >&2
+  exit 1
+fi
+skipped=$((${#full[@]} - ${#staged[@]}))
+printf 'Verification shards run: %d -> %d (%d%% fewer for this failing candidate)\n' \
+  "${#full[@]}" "${#staged[@]}" "$((100 * skipped / ${#full[@]}))"
+echo "With equal runner and license time per shard, the modeled shard cost falls by the same percentage."
+
+echo "=== Fail-fast policy still requires complete evidence for a healthy candidate ==="
+manifest stagedgood demo/alu.v
+verify stagedgood demo/alu.v true
+"$gate" evaluate -candidate "$work/stagedgood.json" -policy "$policy" "$work"/stagedgood-*.json
