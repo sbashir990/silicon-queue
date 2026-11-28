@@ -1,0 +1,87 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: silicon-queue
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: silicon-queue
+  namespace: silicon-queue
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: silicon-queue
+  namespace: silicon-queue
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["list", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: silicon-queue
+  namespace: silicon-queue
+subjects:
+  - kind: ServiceAccount
+    name: silicon-queue
+    namespace: silicon-queue
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: silicon-queue
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: silicon-queue
+  namespace: silicon-queue
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: silicon-queue
+  template:
+    metadata:
+      labels:
+        app: silicon-queue
+    spec:
+      serviceAccountName: silicon-queue
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: scheduler
+          image: silicon-queue:dev
+          imagePullPolicy: Never
+          env:
+            - name: LICENSE_POOLS
+              value: '{"simulation":2,"lint":1}'
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 24Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi

@@ -1,0 +1,128 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: regression
+  namespace: silicon-queue
+  labels:
+    silicon-queue.io/managed: "true"
+  annotations:
+    silicon-queue.io/pool: "simulation"
+    silicon-queue.io/tokens: "2"
+    silicon-queue.io/priority: "80"
+spec:
+  suspend: true
+  backoffLimit: 0
+  activeDeadlineSeconds: 180
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: verification
+          image: silicon-queue-alu:dev
+          imagePullPolicy: Never
+          command: ["/bin/sh", "-ec"]
+          args: ["sleep 30; exec vvp /verification/alu.vvp"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+            limits:
+              cpu: 200m
+              memory: 32Mi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: smoke
+  namespace: silicon-queue
+  labels:
+    silicon-queue.io/managed: "true"
+  annotations:
+    silicon-queue.io/pool: "simulation"
+    silicon-queue.io/tokens: "1"
+    silicon-queue.io/priority: "10"
+spec:
+  suspend: true
+  backoffLimit: 0
+  activeDeadlineSeconds: 180
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: verification
+          image: silicon-queue-alu:dev
+          imagePullPolicy: Never
+          command: ["/bin/sh", "-ec"]
+          args: ["sleep 2; exec vvp /verification/alu.vvp"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+            limits:
+              cpu: 200m
+              memory: 32Mi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: independent-check
+  namespace: silicon-queue
+  labels:
+    silicon-queue.io/managed: "true"
+  annotations:
+    silicon-queue.io/pool: "lint"
+    silicon-queue.io/tokens: "1"
+    silicon-queue.io/priority: "0"
+spec:
+  suspend: true
+  backoffLimit: 0
+  activeDeadlineSeconds: 180
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: verification
+          image: silicon-queue-alu:dev
+          imagePullPolicy: Never
+          command: ["/bin/sh", "-ec"]
+          args: ["sleep 2; exec vvp /verification/alu.vvp"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+            limits:
+              cpu: 200m
+              memory: 32Mi
