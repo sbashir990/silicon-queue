@@ -6,6 +6,26 @@ EDA regressions compete for floating tool licenses as well as compute. Silicon Q
 
 The demo runs Icarus Verilog against a 4-bit ALU and checks all **1,024 input and opcode combinations**. A two-token regression makes a one-token simulation wait while a separate license pool continues dispatching. The two pools model license entitlements, and all three demo Jobs run the same ALU testbench.
 
+## Selective verification and signed reuse
+
+```bash
+bash demo/impact.sh
+```
+
+This interview demo requires Go 1.25+, Bash, Python 3, and Icarus Verilog. It starts with four passing shards, then changes only a generated header. A planner using the four shard filenames alone would reuse every pass. The generated width truncates the carry in `1 + 15`, and the selective planner finds it by rerunning only the arithmetic shard.
+
+| Strategy | Candidate simulations | Result |
+| --- | ---: | --- |
+| Compare only primary source filenames | 0 | Stale results would mask the failure |
+| Rerun every shard | 4 | Reject on arithmetic failure |
+| Check expanded inputs and signed receipts | 1 | Same rejection with three unaffected results reused |
+
+The Go planner fingerprints the actual Icarus preprocessor output, including generated headers and testbench includes. The fingerprint also binds the shard name, expected vector count, and compiler/runtime executable and version identities. A versioned policy binds the fixed command recipe. On a miss, the compiler consumes the same expanded file that was hashed. Cached passes reuse the tapeout gate's signed evidence format, and a hit requires verification of the archived log digest as well as its signature. Results explain the decision for each shard and report preprocessing and compile/simulation timings separately.
+
+`full` always executes. `reuse` executes on a miss, including missing or invalid evidence. `audit` independently reruns all cache hits, reports any failing check, and removes that fingerprint's contradicted receipt. The demo runs a successful audit of all four baseline hits. The candidate command exits 0 when verification passes, 3 on a failed simulation, and 1 on a runner or input error.
+
+This implementation is a local proof of concept for trusted, deterministic, self-contained workloads. For fleet-wide reuse, pin complete toolchain and environment identities (including support binaries and libraries), isolate workers, and declare every runtime input, including memory images, DPI plugins, and random seeds. Protect the signer and policy outside the candidate workspace. The reuse rule is exact fingerprint equality. Equivalence-based reuse, shared cache coordination, and automated Kubernetes dispatch are future integration points. The observed savings are three simulator invocations on the fixture, with four preprocessing passes still required.
+
 ## Interview demo
 
 Run one command with Go 1.25+, Bash, OpenSSL, Python 3, Icarus Verilog, and Yosys installed.

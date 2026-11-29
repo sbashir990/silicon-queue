@@ -1,0 +1,6 @@
+[
+  {"name":"add",     "sources":["add.v"],     "vectors":256},
+  {"name":"xor",     "sources":["xor.v"],     "vectors":256},
+  {"name":"and",     "sources":["and.v"],     "vectors":256},
+  {"name":"compare", "sources":["compare.v"], "vectors":256}
+]

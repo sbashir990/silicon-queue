@@ -41,3 +41,4 @@ jobs:
           cache: false
       - run: sudo apt-get update && sudo apt-get install -y iverilog yosys
       - run: bash demo/interview.sh
+      - run: bash demo/impact.sh
