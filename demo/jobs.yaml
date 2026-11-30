@@ -6,8 +6,7 @@ metadata:
   labels:
     silicon-queue.io/managed: "true"
   annotations:
-    silicon-queue.io/pool: "simulation"
-    silicon-queue.io/tokens: "2"
+    silicon-queue.io/licenses: '{"simulation":2,"formal":1}'
     silicon-queue.io/priority: "80"
 spec:
   suspend: true

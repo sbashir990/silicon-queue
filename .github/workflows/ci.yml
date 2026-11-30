@@ -22,6 +22,7 @@ jobs:
           go vet ./...
           go test -race ./...
           go build ./cmd/silicon-queue
+          go test ./internal/queue -run "^$" -bench BenchmarkSchedule10K -benchmem
   kind:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -31,6 +32,7 @@ jobs:
         with:
           cluster_name: silicon-queue
       - run: bash demo/smoke.sh
+      - run: kubectl kustomize deploy
   tapeout-gate:
     runs-on: ubuntu-latest
     steps:

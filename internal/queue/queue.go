@@ -2,6 +2,7 @@
 package queue
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"sort"
@@ -53,10 +54,60 @@ func (j Job) allocation(pools map[string]int) (string, int, error) {
 	return pool, tokens, nil
 }
 
+// requirements accepts the legacy single-feature annotations or a feature bundle.
+func (j Job) requirements(pools map[string]int) (map[string]int, string, int, error) {
+	annotations := j.Metadata.Annotations
+	raw, bundled := annotations[prefix+"licenses"]
+	if !bundled {
+		pool, tokens, err := j.allocation(pools)
+		if err != nil {
+			return nil, pool, tokens, err
+		}
+		return nil, pool, tokens, nil
+	}
+	_, hasPool := annotations[prefix+"pool"]
+	_, hasTokens := annotations[prefix+"tokens"]
+	if hasPool || hasTokens {
+		return nil, "", 0, fmt.Errorf("license bundle cannot be combined with pool or tokens")
+	}
+	var requested map[string]int
+	if err := json.Unmarshal([]byte(raw), &requested); err != nil || len(requested) == 0 {
+		return nil, "", 0, fmt.Errorf("licenses must be a nonempty JSON object of integer token counts")
+	}
+	for feature, tokens := range requested {
+		if _, ok := pools[feature]; !ok || tokens < 1 {
+			return nil, "", 0, fmt.Errorf("license bundle contains an unknown feature or invalid count")
+		}
+	}
+	return requested, "", 0, nil
+}
+
 type Decision struct {
 	Name, Version, Pool, Reason string
 	Tokens, Score               int
 	Created                     time.Time
+	Licenses                    map[string]int
+}
+
+func (d Decision) features(yield func(string, int) bool) {
+	if d.Licenses == nil {
+		yield(d.Pool, d.Tokens)
+		return
+	}
+	for feature, tokens := range d.Licenses {
+		if !yield(feature, tokens) {
+			return
+		}
+	}
+}
+
+func (d Decision) fits(used, pools map[string]int) bool {
+	for feature, tokens := range d.features {
+		if tokens > pools[feature]-used[feature] {
+			return false
+		}
+	}
+	return true
 }
 
 type Plan struct {
@@ -75,24 +126,28 @@ func Schedule(jobs []Job, pools map[string]int, now time.Time) Plan {
 		if job.terminal() {
 			continue
 		}
-		pool, tokens, err := job.allocation(pools)
+		request, pool, tokens, err := job.requirements(pools)
+		decision := Decision{
+			Name: job.Metadata.Name, Version: job.Metadata.ResourceVersion,
+			Pool: pool, Tokens: tokens, Licenses: request, Created: job.Metadata.CreationTimestamp,
+		}
 		if !job.Spec.Suspend {
 			if err != nil {
 				plan.Blocked = true
-			} else if tokens > pools[pool]-plan.Used[pool] {
-				// Saturate above capacity, retaining the oversubscribed signal.
-				plan.Used[pool] = pools[pool] + 1
-			} else {
-				plan.Used[pool] += tokens
+				continue
+			}
+			for feature, count := range decision.features {
+				if count > pools[feature]-plan.Used[feature] {
+					// Saturate above capacity, retaining the oversubscribed signal.
+					plan.Used[feature] = pools[feature] + 1
+				} else {
+					plan.Used[feature] += count
+				}
 			}
 			continue
 		}
 		if job.Metadata.DeletionTimestamp != nil {
 			continue
-		}
-		decision := Decision{
-			Name: job.Metadata.Name, Version: job.Metadata.ResourceVersion,
-			Pool: pool, Tokens: tokens, Created: job.Metadata.CreationTimestamp,
 		}
 		priority := 0
 		if raw := job.Metadata.Annotations[prefix+"priority"]; raw != "" {
@@ -106,7 +161,7 @@ func Schedule(jobs []Job, pools map[string]int, now time.Time) Plan {
 		switch {
 		case err != nil:
 			decision.Reason = err.Error()
-		case tokens > pools[pool]:
+		case !decision.fits(nil, pools):
 			decision.Reason = "request exceeds pool capacity"
 		default:
 			age := max(0, int(now.Sub(decision.Created)/agingInterval))
@@ -129,19 +184,28 @@ func Schedule(jobs []Job, pools map[string]int, now time.Time) Plan {
 	reserved := maps.Clone(plan.Used)
 	draining := make(map[string]bool)
 	for _, decision := range candidates {
+		behindAgedJob := false
+		for feature := range decision.features {
+			behindAgedJob = behindAgedJob || draining[feature]
+		}
 		switch {
 		case plan.Blocked:
 			decision.Reason = "invalid reservation on an active job"
-		case draining[decision.Pool]:
+		case behindAgedJob:
 			decision.Reason = "waiting behind an aged job"
-		case decision.Tokens <= pools[decision.Pool]-reserved[decision.Pool]:
+		case decision.fits(reserved, pools):
 			decision.Reason = "dispatch"
-			reserved[decision.Pool] += decision.Tokens
+			for feature, tokens := range decision.features {
+				reserved[feature] += tokens
+			}
 		default:
 			decision.Reason = "insufficient free licenses"
-			// Backfill small jobs until the first blocked job reaches the cap.
-			// Then allow its pool to drain so large requests can make progress.
-			draining[decision.Pool] = decision.Score == maxPriority
+			// Drain every feature needed by the aged job so they become free together.
+			if decision.Score == maxPriority {
+				for feature := range decision.features {
+					draining[feature] = true
+				}
+			}
 		}
 		plan.Decisions = append(plan.Decisions, decision)
 	}
