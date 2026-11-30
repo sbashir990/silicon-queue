@@ -61,7 +61,7 @@ spec:
           imagePullPolicy: Never
           env:
             - name: LICENSE_POOLS
-              value: '{"simulation":2,"lint":1}'
+              value: '{"simulation":2,"formal":1,"lint":1}'
           ports:
             - name: http
               containerPort: 8080

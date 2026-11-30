@@ -87,3 +87,33 @@ func BenchmarkSchedule10K(b *testing.B) {
 		Schedule(jobs, pools, now)
 	}
 }
+
+func TestBundleDrainsAndReleasesAcrossFeatures(t *testing.T) {
+	now := time.Unix(10000, 0)
+	pools := map[string]int{"sim": 2, "formal": 1, "lint": 1}
+	active := fixture(t, "active", "sim", 1, 0, false, 0)
+	bundle := fixture(t, "bundle", "", 0, 100, true, time.Minute)
+	bundle.Metadata.Annotations = map[string]string{
+		prefix + "licenses": `{"sim":2,"formal":1}`,
+		prefix + "priority": "100",
+	}
+	formal := fixture(t, "formal", "formal", 1, 0, true, 0)
+	lint := fixture(t, "lint", "lint", 1, 0, true, 0)
+	jobs := []Job{active, bundle, formal, lint}
+	plan := Schedule(jobs, pools, now)
+	if plan.Decisions[0].Reason != "insufficient free licenses" ||
+		plan.Decisions[1].Reason != "waiting behind an aged job" ||
+		plan.Decisions[2].Reason != "dispatch" {
+		t.Fatalf("unexpected drain: %+v", plan)
+	}
+	jobs = jobs[1:]
+	plan = Schedule(jobs, pools, now)
+	if plan.Decisions[0].Reason != "dispatch" || plan.Decisions[1].Reason != "insufficient free licenses" {
+		t.Fatalf("bundle did not consume both features: %+v", plan)
+	}
+	jobs[0].Spec.Suspend = false
+	plan = Schedule(jobs, pools, now)
+	if plan.Used["sim"] != 2 || plan.Used["formal"] != 1 {
+		t.Fatalf("active bundle usage was lost: %+v", plan)
+	}
+}

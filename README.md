@@ -92,7 +92,7 @@ kubectl --context kind-silicon-queue -n silicon-queue get jobs
 kubectl --context kind-silicon-queue -n silicon-queue logs job/regression
 ```
 
-`/queue` reports the timestamp, configured capacity, tokens reserved in the latest reconciled snapshot, and decisions for suspended Jobs. A `dispatch` decision is a proposed transition. A Job with `spec.suspend=false` has been admitted. Scheduler logs record successful admission. The HTTP endpoints also include `/healthz` and `/readyz`.
+`/queue` reports the timestamp, configured capacity, tokens reserved in the latest reconciled snapshot, and decisions for suspended Jobs. A `dispatch` decision is a proposed transition. A Job with `spec.suspend=false` has been admitted. Scheduler logs record the number of confirmed admissions per pass. The HTTP endpoints also include `/healthz` and `/readyz`.
 
 Delete the demo cluster when finished.
 
@@ -113,8 +113,8 @@ flowchart TD
 
 1. **Account for existing work.** Every managed, unsuspended Job holds its declared tokens until Kubernetes reports `Complete` or `Failed`. This includes Jobs whose Pods are pending, retrying, or waiting to terminate before a terminal condition. Reservations are reconstructed from Kubernetes on every pass and survive normal controller restarts.
 2. **Rank the queue.** Base priority ranges from 0 to 100. Each minute of waiting adds one point up to 100. Ties favor the oldest creation timestamp, then the Job name.
-3. **Backfill and drain.** Smaller Jobs can use capacity left idle by a blocked request. Once a blocked request reaches effective priority 100, its pool stops admitting later Jobs until enough tokens become available. Other pools continue dispatching.
-4. **Commit conditionally.** Each admission patches `spec.suspend` with the Job's observed `resourceVersion`. On a conflict or uncertain write outcome, the controller stops dispatching for that pass and recalculates from a fresh list. The API list is paginated, and the planner costs `O(N + Q log Q)` for `N` listed Jobs and `Q` valid queued Jobs.
+3. **Backfill and drain.** Smaller Jobs can use capacity left idle by a blocked request. Once a blocked request reaches effective priority 100, its required features stop admitting later Jobs until the entire request fits. Other pools continue dispatching.
+4. **Commit conditionally.** Each admission patches `spec.suspend` with the Job's observed `resourceVersion`. On a conflict or uncertain write outcome, the controller stops dispatching for that pass and recalculates from a fresh list. The API list is paginated, and the planner costs `O(N + Q log Q)` for `N` listed Jobs and `Q` valid queued Jobs with a fixed maximum bundle size.
 
 ## Submit a workload
 
@@ -128,13 +128,15 @@ Submit a `batch/v1` Job in the controller namespace. Keep license-consuming conc
 | `metadata.annotations["silicon-queue.io/tokens"]` | Positive whole number, written as a string |
 | `metadata.annotations["silicon-queue.io/priority"]` | Optional integer string from `"0"` to `"100"`, default `"0"` |
 
-See [demo/jobs.yaml](demo/jobs.yaml) for runnable examples. The [Deployment](deploy/controller.yaml) configures two simulation tokens, one lint token, and a two-second polling interval by default.
+See [demo/jobs.yaml](demo/jobs.yaml) for runnable examples. The [Deployment](deploy/controller.yaml) configures two simulation tokens, one formal token, one lint token, and a two-second polling interval by default.
 
-## Operating model
+## Production deployment
 
-This is a single-controller design for a trusted namespace. The Deployment uses one replica and the Recreate strategy. The controller must be the sole writer of admission decisions. Keep the management label and reservation annotations stable and let admitted Jobs reach a terminal condition before cleanup. Out-of-band resume, suspension, or deletion can invalidate accounting. An active Job with unreadable reservation metadata stops new admissions until it is corrected.
+The [operations guide](docs/operations.md) covers rollout, alerting, recovery, and the validation required before connecting real EDA tools. The [production overlay](deploy) is the base for registry-backed deployment. Install the Kubernetes admission policy to protect managed Jobs against out-of-band resumption, changes to license requirements, and premature deletion.
 
-License counts represent scheduler-side reservations. Vendor license checkout and reconciliation, enforcement against external consumers, admission-policy enforcement, and high-availability coordination would require additional integration. Keep the queue endpoint internal because it exposes workload names and scheduling decisions.
+A workload can request an atomic feature bundle by setting `silicon-queue.io/licenses: '{"simulation":2,"formal":1}'` in place of the single-pool annotations. An aged bundle drains all its required features while unrelated features remain available. This avoids holding one feature while waiting indefinitely for another.
+
+The controller exposes Prometheus metrics for license capacity and usage, queue depth and age, admission counts, and reconciliation outcomes. The active reservation snapshot is rebuilt from the Kubernetes API after restart. The deployment uses one dispatcher per inventory. Vendor enforcement, shared-pool high availability, and worker-backed signing are integration boundaries for a production installation.
 
 ## Development
 

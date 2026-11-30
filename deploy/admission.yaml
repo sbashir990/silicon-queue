@@ -1,0 +1,53 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: silicon-queue-jobs
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["jobs"]
+  matchConditions:
+    - name: scheduler-namespace
+      expression: request.namespace == 'silicon-queue'
+  variables:
+    - name: managed
+      expression: object != null && has(object.metadata.labels) && 'silicon-queue.io/managed' in object.metadata.labels && object.metadata.labels['silicon-queue.io/managed'] == 'true'
+    - name: wasManaged
+      expression: oldObject != null && has(oldObject.metadata.labels) && 'silicon-queue.io/managed' in oldObject.metadata.labels && oldObject.metadata.labels['silicon-queue.io/managed'] == 'true'
+    - name: suspended
+      expression: object != null && has(object.spec.suspend) && object.spec.suspend
+    - name: wasSuspended
+      expression: oldObject != null && has(oldObject.spec.suspend) && oldObject.spec.suspend
+    - name: terminal
+      expression: oldObject != null && has(oldObject.status) && has(oldObject.status.conditions) && oldObject.status.conditions.exists(c, c.status == 'True' && c.type in ['Complete', 'Failed'])
+    - name: reservationKeys
+      expression: "['silicon-queue.io/pool', 'silicon-queue.io/tokens', 'silicon-queue.io/licenses']"
+    - name: annotations
+      expression: 'object != null && has(object.metadata.annotations) ? object.metadata.annotations : {}'
+    - name: oldAnnotations
+      expression: 'oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}'
+  validations:
+    - expression: request.operation != 'CREATE' || !variables.managed || variables.suspended
+      message: Managed Jobs must be created suspended.
+    - expression: request.operation != 'UPDATE' || variables.managed == variables.wasManaged
+      message: The managed classification is immutable.
+    - expression: request.operation != 'UPDATE' || !variables.wasManaged || variables.reservationKeys.all(k, variables.annotations[?k] == variables.oldAnnotations[?k])
+      message: License requirements are immutable.
+    - expression: request.operation != 'UPDATE' || !variables.wasManaged || variables.suspended == variables.wasSuspended || (variables.wasSuspended && request.userInfo.username == 'system:serviceaccount:silicon-queue:silicon-queue')
+      message: Only Silicon Queue may resume a managed Job, and admitted Jobs cannot be suspended.
+    - expression: request.operation != 'UPDATE' || !variables.wasManaged || (object.spec.parallelism == oldObject.spec.parallelism && object.spec.completions == oldObject.spec.completions)
+      message: Managed Job concurrency and completion count are immutable.
+    - expression: request.operation != 'DELETE' || !variables.wasManaged || variables.wasSuspended || variables.terminal
+      message: Admitted Jobs may be deleted after Complete or Failed.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: silicon-queue-jobs
+spec:
+  policyName: silicon-queue-jobs
+  validationActions: ["Deny"]
