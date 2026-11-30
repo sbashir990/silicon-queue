@@ -22,7 +22,7 @@ jobs:
           go vet ./...
           go test -race ./...
           go build ./cmd/silicon-queue
-          go test ./internal/queue -run "^$" -bench BenchmarkSchedule10K -benchmem
+          go test ./internal/queue -run "^$" -bench "Benchmark(LicensePacking|Schedule10K)" -benchmem
   kind:
     runs-on: ubuntu-latest
     timeout-minutes: 15

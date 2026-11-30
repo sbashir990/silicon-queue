@@ -111,15 +111,20 @@ func (d Decision) fits(used, pools map[string]int) bool {
 }
 
 type Plan struct {
-	Used      map[string]int
-	Decisions []Decision
-	Blocked   bool
+	Used              map[string]int
+	Decisions         []Decision
+	Blocked           bool
+	PackingWindowGain map[string]int `json:",omitempty"`
 }
 
 // Schedule reserves capacity for all nonterminal, unsuspended Jobs, including
 // Jobs whose Pods are pending or still terminating. Decisions carry the object
 // version from the snapshot so dispatch can use a conditional write.
 func Schedule(jobs []Job, pools map[string]int, now time.Time) Plan {
+	return schedule(jobs, pools, now, true)
+}
+
+func schedule(jobs []Job, pools map[string]int, now time.Time, pack bool) Plan {
 	plan := Plan{Used: make(map[string]int), Decisions: make([]Decision, 0, len(jobs))}
 	candidates := make([]Decision, 0, len(jobs))
 	for _, job := range jobs {
@@ -183,7 +188,60 @@ func Schedule(jobs []Job, pools map[string]int, now time.Time) Plan {
 	})
 	reserved := maps.Clone(plan.Used)
 	draining := make(map[string]bool)
-	for _, decision := range candidates {
+	// Leave features shared with queued bundles to the original policy.
+	bundleFeatures := make(map[string]bool)
+	if pack {
+		for _, decision := range candidates {
+			for feature := range decision.Licenses {
+				bundleFeatures[feature] = true
+			}
+		}
+	}
+	for i := 0; i < len(candidates); i++ {
+		decision := candidates[i]
+		if pack && !plan.Blocked && decision.Score < maxPriority && decision.Licenses == nil &&
+			!bundleFeatures[decision.Pool] && !draining[decision.Pool] && decision.fits(reserved, pools) {
+			end := i + 1
+			for end < min(i+packingWindow, len(candidates)) {
+				next := candidates[end]
+				if next.Score != decision.Score || next.Pool != decision.Pool || next.Licenses != nil {
+					break
+				}
+				end++
+			}
+			// Pin the first Job. Look ahead only among its equal-priority peers.
+			peers := candidates[i+1 : end]
+			selected, gain := packPeers(peers, pools[decision.Pool]-reserved[decision.Pool]-decision.Tokens)
+			if gain > 0 {
+				if plan.PackingWindowGain == nil {
+					plan.PackingWindowGain = make(map[string]int)
+				}
+				plan.PackingWindowGain[decision.Pool] += gain
+				for index, peer := range peers {
+					if selected&(1<<index) == 0 {
+						continue
+					}
+					peers[index].Reason = "dispatch"
+					reserved[peer.Pool] += peer.Tokens
+				}
+				decision.Reason = "dispatch"
+				reserved[decision.Pool] += decision.Tokens
+				plan.Decisions = append(plan.Decisions, decision)
+				for _, peer := range peers {
+					if peer.Reason == "dispatch" {
+						plan.Decisions = append(plan.Decisions, peer)
+					}
+				}
+				for _, peer := range peers {
+					if peer.Reason != "dispatch" {
+						peer.Reason = "deferred by license packing"
+						plan.Decisions = append(plan.Decisions, peer)
+					}
+				}
+				i = end - 1
+				continue
+			}
+		}
 		behindAgedJob := false
 		for feature := range decision.features {
 			behindAgedJob = behindAgedJob || draining[feature]
