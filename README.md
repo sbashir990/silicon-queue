@@ -114,7 +114,26 @@ flowchart TD
 1. **Account for existing work.** Every managed, unsuspended Job holds its declared tokens until Kubernetes reports `Complete` or `Failed`. This includes Jobs whose Pods are pending, retrying, or waiting to terminate before a terminal condition. Reservations are reconstructed from Kubernetes on every pass and survive normal controller restarts.
 2. **Rank the queue.** Base priority ranges from 0 to 100. Each minute of waiting adds one point up to 100. Ties favor the oldest creation timestamp, then the Job name.
 3. **Backfill and drain.** Smaller Jobs can use capacity left idle by a blocked request. Once a blocked request reaches effective priority 100, its required features stop admitting later Jobs until the entire request fits. Other pools continue dispatching.
-4. **Commit conditionally.** Each admission patches `spec.suspend` with the Job's observed `resourceVersion`. On a conflict or uncertain write outcome, the controller stops dispatching for that pass and recalculates from a fresh list. The API list is paginated, and the planner costs `O(N + Q log Q)` for `N` listed Jobs and `Q` valid queued Jobs with a fixed maximum bundle size.
+4. **Pack equal-priority peers.** Preserve the first eligible Job and fill license gaps when a bounded selection can use the remaining capacity exactly.
+5. **Commit conditionally.** Each admission patches `spec.suspend` with the Job's observed `resourceVersion`. On a conflict or uncertain write outcome, the controller stops dispatching for that pass and recalculates from a fresh list. The API list is paginated, and the planner costs `O(N + Q log Q)` for `N` listed Jobs and `Q` valid queued Jobs with a fixed maximum bundle size.
+
+## Exact-fill license backfill
+
+Verification batches can contain a mix of shard sizes that strand paid license capacity. Silicon Queue keeps the first eligible Job in place, then looks at up to 15 contiguous peers with the same effective priority and license pool. A bounded subset-sum search changes their admission order only if it can fill the remaining tokens exactly and FIFO would leave a gap in that window. Aged Jobs and pools needed by queued multi-feature Jobs keep the original admission policy. The solver runs only when the remaining capacity is at most 256 tokens.
+
+| Synthetic queue with 10 free simulation tokens | Admitted token requests | Reservations |
+| --- | --- | --- |
+| FIFO within priority | 1 + 6 | 7/10 |
+| Exact-fill backfill | 1 + 5 + 4 | 10/10 |
+
+`/queue` exposes `PackingWindowGain` per pool when a packing choice improves the local window. It measures planned reservations relative to FIFO within that window. Compare real utilization and verification completion times using vendor checkout telemetry and representative job durations.
+
+Reproduce the comparison with:
+
+```bash
+go test ./internal/queue -run TestPackingFillsLicenseGapAndKeepsHead -v
+go test ./internal/queue -run '^$' -bench 'Benchmark(LicensePacking|Schedule10K)' -benchmem
+```
 
 ## Submit a workload
 
